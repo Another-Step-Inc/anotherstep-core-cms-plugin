@@ -53,6 +53,9 @@ class StagingWidget {
                 $title        = $item->post_title ?: '(Untitled)';
                 $edit_link    = get_edit_post_link( $post_id );
                 $staged       = maybe_unserialize( $item->meta_value );
+                if ( ! empty( $staged['approval_status'] ) && 'pending' !== $staged['approval_status'] ) {
+                    continue;
+                }
                 $submitter_id = ! empty( $staged['submitted_by'] ) ? (int) $staged['submitted_by'] : 0;
                 $user         = $submitter_id ? get_userdata( $submitter_id ) : false;
                 $author_name  = $user ? $user->display_name : 'Editor';

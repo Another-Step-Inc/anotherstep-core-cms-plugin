@@ -35,3 +35,13 @@ Once in the container, and have changes to the blocks directory, from /app/block
 ```
 npm run build
 ```
+
+## Astro content approval API
+
+The Astro Admin Portal can use the authenticated WordPress REST API to review staged content without opening Gutenberg. Approval routes require a WordPress user with the `approve_content_merge` capability; submitters must have permission to edit the post.
+
+- `GET /wp-json/anotherstep/v1/staging/pending` returns pending submissions with the staged title, author, submission time, and the previous/submitted title and content in `diff`.
+- `POST /wp-json/anotherstep/v1/staging/{post_id}/submit` submits a staged version. Optional `title` and `content` fields replace the staged values; omitted fields use the existing staged version or the current post content. Unpublished posts become WordPress `pending`; already-published posts stay live while their staged version awaits approval.
+- `POST /wp-json/anotherstep/v1/staging/{post_id}/decision` accepts `{"decision":"approve"}`, `{"decision":"reject","note":"..."}`, or `{"decision":"request_changes","note":"..."}`. Requesting changes requires a note and keeps the staged version for the author. Rejecting discards the staged version and records the decision. Approval publishes the staged version with `wp_update_post`; submitters cannot approve their own submissions.
+
+For post REST responses, users who can edit the post also receive an `approval` object containing the workflow `status` and any `review_feedback`.

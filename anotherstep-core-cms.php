@@ -44,6 +44,7 @@ use AnotherStep\Staging\StagingInterceptor;
 use AnotherStep\Staging\StagingMetaBox;
 use AnotherStep\Staging\StagingWidget;
 use AnotherStep\Staging\MergeHandler;
+use AnotherStep\Staging\StagingRestController;
 
 // Track 2: Dev Sequential Pipeline Subsystem
 use AnotherStep\DevWorkflow\DevTaskPostType;
@@ -94,7 +95,9 @@ add_action( 'plugins_loaded', function() {
     ( new StagingInterceptor() )->init();
     ( new StagingMetaBox() )->init();
     ( new StagingWidget() )->init();
-    ( new MergeHandler() )->init();
+    $merge_handler = new MergeHandler();
+    $merge_handler->init();
+    ( new StagingRestController( $merge_handler ) )->init();
 
     // 4. Track 2: Dev Pipeline Engine
     ( new SequentialGateMetaBox() )->init(); // 4-Stage Approval Sidebar

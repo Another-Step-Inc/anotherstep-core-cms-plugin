@@ -47,10 +47,14 @@ class StagingMetaBox {
         $author_name        = $user_info ? $user_info->display_name : 'An editor';
         $is_self_submission = ( $submitted_by_id === $current_user_id );
         $rev_count          = (int) ( $staged_data['revision_cnt'] ?? 1 );
+        $approval_status    = $staged_data['approval_status'] ?? 'pending';
 
         echo '<div style="background: #fff8e5; border-left: 4px solid #dba617; padding: 10px; margin-bottom: 12px;">';
-        echo '  <strong style="color: #b26200;">⚠️ Staged Edits Pending Review</strong>';
+        echo '  <strong style="color: #b26200;">' . ( 'changes_requested' === $approval_status ? 'Changes Requested' : 'Staged Edits Pending Review' ) . '</strong>';
         echo '  <p style="font-size: 12px; color: #50575e; margin: 4px 0 0 0;">Last updated by ' . esc_html( $author_name ) . '<br>on ' . esc_html( $staged_data['submitted_at'] ) . '</p>';
+        if ( 'changes_requested' === $approval_status && ! empty( $staged_data['review_feedback'] ) ) {
+            echo '  <p style="font-size: 12px; color: #50575e; margin: 8px 0 0 0;"><strong>Reviewer feedback:</strong> ' . esc_html( $staged_data['review_feedback'] ) . '</p>';
+        }
         
         if ( $rev_count > 1 ) {
             echo '  <span style="display:inline-block; margin-top: 4px; background: #ed8936; color: #fff; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: bold;">Updated ' . $rev_count . 'x in staging</span>';
@@ -71,7 +75,7 @@ class StagingMetaBox {
         echo '</details>';
 
         // 3. ACTIONS & FEEDBACK
-        if ( $can_approve && ! $is_self_submission ) {
+        if ( $can_approve && ! $is_self_submission && 'pending' === $approval_status ) {
             $approve_url = wp_nonce_url(
                 admin_url( 'admin-post.php?action=as_approve_content_merge&post_id=' . $post->ID ),
                 'as_approve_action_' . $post->ID
@@ -81,6 +85,10 @@ class StagingMetaBox {
         } elseif ( $can_approve && $is_self_submission ) {
             echo '<div style="background: #e5f5fa; border-left: 4px solid #00a0d2; padding: 8px; font-size: 12px; color: #0073aa;">';
             echo '  ℹ️ <strong>Checks & Balances:</strong> You staged these changes. A second reviewer must sign off to merge them to live.';
+            echo '</div>';
+        } elseif ( 'changes_requested' === $approval_status ) {
+            echo '<div style="background: #f0f0f1; border-left: 4px solid #72777c; padding: 8px; font-size: 12px; color: #2c3338;">';
+            echo '  The author must update and resubmit this content before it can be reviewed again.';
             echo '</div>';
         } else {
             echo '<div style="background: #f0f0f1; border-left: 4px solid #72777c; padding: 8px; font-size: 12px; color: #2c3338;">';

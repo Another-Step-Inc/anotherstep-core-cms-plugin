@@ -26,6 +26,10 @@ class StagingInterceptor
 
     public function inject_staged_content_into_editor( $response, $post, $request ) {
         if ( $request->get_method() === 'GET' && isset( $response->data ) ) {
+            if ( ! current_user_can( 'edit_post', $post->ID ) && ! current_user_can( 'approve_content_merge' ) ) {
+                return $response;
+            }
+
             $staged_data = get_post_meta( $post->ID, '_as_pending_approval_data', true );
             if ( ! empty( $staged_data ) && is_array( $staged_data ) ) {
                 if ( isset( $staged_data['post_title'] ) ) {
@@ -37,6 +41,15 @@ class StagingInterceptor
                     $response->data['content']['raw']      = $staged_content;
                     $response->data['content']['rendered'] = apply_filters( 'the_content', $staged_content );
                 }
+            }
+
+            if ( current_user_can( 'edit_post', $post->ID ) ) {
+                $last_decision = get_post_meta( $post->ID, '_as_last_staging_decision', true );
+                $last_decision = is_array( $last_decision ) ? $last_decision : [];
+                $response->data['approval'] = [
+                    'status'          => is_array( $staged_data ) ? ( $staged_data['approval_status'] ?? 'pending' ) : ( $last_decision['decision'] ?? 'none' ),
+                    'review_feedback' => is_array( $staged_data ) ? ( $staged_data['review_feedback'] ?? '' ) : ( $last_decision['note'] ?? '' ),
+                ];
             }
         }
         return $response;
@@ -77,6 +90,7 @@ class StagingInterceptor
                 'post_content' => $clean_content,
                 'submitted_by' => get_current_user_id(),
                 'submitted_at' => current_time( 'mysql' ),
+                'approval_status' => 'pending',
             ];
 
             update_post_meta( $post_id, '_as_pending_approval_data', wp_slash( $staged_data ) );
