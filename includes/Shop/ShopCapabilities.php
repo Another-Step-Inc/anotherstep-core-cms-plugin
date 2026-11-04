@@ -1,6 +1,6 @@
 <?php
 
-namespace AnotherStep\Core;
+namespace AnotherStep\Shop;
 
 class ShopCapabilities
 {
