@@ -1,6 +1,8 @@
 <?php
 namespace AnotherStep\Staging;
 
+use AnotherStep\Api\PortalRequestAuth;
+
 class StagingRestController {
     private $merge_handler;
 
@@ -15,6 +17,16 @@ class StagingRestController {
     public function register_routes(): void {
         register_rest_route(
             'anotherstep/v1',
+            '/portal/identity',
+            [
+                'methods'             => \WP_REST_Server::READABLE,
+                'callback'            => [ $this, 'identity' ],
+                'permission_callback' => [ $this, 'can_read_identity' ],
+            ]
+        );
+
+        register_rest_route(
+            'anotherstep/v1',
             '/staging/pending',
             [
                 'methods'             => \WP_REST_Server::READABLE,
@@ -25,25 +37,11 @@ class StagingRestController {
 
         register_rest_route(
             'anotherstep/v1',
-            '/staging/(?P<post_id>\d+)/submit',
-            [
-                'methods'             => \WP_REST_Server::CREATABLE,
-                'callback'            => [ $this, 'submit' ],
-                'permission_callback' => [ $this, 'can_edit_post' ],
-                'args'                => [
-                    'title'   => [ 'type' => 'string', 'sanitize_callback' => 'sanitize_text_field' ],
-                    'content' => [ 'type' => 'string', 'sanitize_callback' => 'wp_kses_post' ],
-                ],
-            ]
-        );
-
-        register_rest_route(
-            'anotherstep/v1',
             '/staging/(?P<post_id>\d+)/decision',
             [
                 'methods'             => \WP_REST_Server::CREATABLE,
                 'callback'            => [ $this, 'decide' ],
-                'permission_callback' => [ $this, 'can_approve' ],
+                'permission_callback' => [ $this, 'can_decide' ],
                 'args'                => [
                     'decision' => [
                         'required'          => true,
@@ -57,12 +55,55 @@ class StagingRestController {
         );
     }
 
-    public function can_approve(): bool {
-        return current_user_can( 'approve_content_merge' );
+    public function can_read_identity( \WP_REST_Request $request ) {
+        if ( $request->get_header( 'x-as-portal-signature' ) ) {
+            return PortalRequestAuth::authorize( $request );
+        }
+        return is_user_logged_in() && current_user_can( 'read' );
     }
 
-    public function can_edit_post( \WP_REST_Request $request ): bool {
-        return current_user_can( 'edit_post', (int) $request['post_id'] );
+    public function identity(): array {
+        return PortalRequestAuth::identity();
+    }
+
+    public function can_approve( \WP_REST_Request $request ) {
+        $authorized = PortalRequestAuth::authorize( $request );
+        if ( is_wp_error( $authorized ) ) {
+            return $authorized;
+        }
+
+        foreach ( [ 'post', 'page', 'services', 'values', 'promos' ] as $post_type_name ) {
+            $post_type = get_post_type_object( $post_type_name );
+            if (
+                $post_type
+                && (
+                    current_user_can( $post_type->cap->publish_posts )
+                    || current_user_can( 'approve_content_merge' )
+                )
+            ) {
+                return true;
+            }
+        }
+        return new \WP_Error( 'as_content_publish_forbidden', 'You cannot publish any supported content type.', [ 'status' => 403 ] );
+    }
+
+    public function can_decide( \WP_REST_Request $request ) {
+        $authorized = PortalRequestAuth::authorize( $request );
+        if ( is_wp_error( $authorized ) ) {
+            return $authorized;
+        }
+
+        $post_id = (int) $request->get_param( 'post_id' );
+        $post    = get_post( $post_id );
+        if ( ! $post || ! $this->can_publish_post( $post ) ) {
+            return new \WP_Error( 'as_content_publish_forbidden', 'You cannot publish this content item.', [ 'status' => 403 ] );
+        }
+
+        $staged_data = get_post_meta( $post_id, '_as_pending_approval_data', true );
+        if ( is_array( $staged_data ) && (int) ( $staged_data['submitted_by'] ?? 0 ) === get_current_user_id() ) {
+            return new \WP_Error( 'as_self_approval_not_allowed', 'A submission must be reviewed by someone other than its author.', [ 'status' => 403 ] );
+        }
+        return true;
     }
 
     public function list_pending(): array {
@@ -84,12 +125,19 @@ class StagingRestController {
 
         $submissions = [];
         foreach ( $posts as $post ) {
+            if ( ! $this->can_publish_post( $post ) ) {
+                continue;
+            }
+
             $staged_data = get_post_meta( $post->ID, '_as_pending_approval_data', true );
             if ( ! is_array( $staged_data ) || ( $staged_data['approval_status'] ?? 'pending' ) !== 'pending' ) {
                 continue;
             }
 
             $author_id = (int) ( $staged_data['submitted_by'] ?? $post->post_author );
+            if ( $author_id === get_current_user_id() ) {
+                continue;
+            }
             $author    = get_userdata( $author_id );
 
             $submissions[] = [
@@ -117,59 +165,8 @@ class StagingRestController {
         return $submissions;
     }
 
-    public function submit( \WP_REST_Request $request ) {
-        $post_id     = (int) $request['post_id'];
-        $post        = get_post( $post_id );
-        $staged_data = get_post_meta( $post_id, '_as_pending_approval_data', true );
-
-        if ( ! $post ) {
-            return new \WP_Error( 'as_post_not_found', 'The content item was not found.', [ 'status' => 404 ] );
-        }
-        if ( 'trash' === $post->post_status ) {
-            return new \WP_Error( 'as_post_trashed', 'Trashed content cannot be submitted for approval.', [ 'status' => 400 ] );
-        }
-
-        $staged_data = is_array( $staged_data ) ? $staged_data : [];
-        if ( ! isset( $staged_data['previous_post_status'] ) ) {
-            $staged_data['previous_post_status'] = $post->post_status;
-        }
-        if ( $request->has_param( 'title' ) ) {
-            $staged_data['post_title'] = $request->get_param( 'title' );
-        } elseif ( ! isset( $staged_data['post_title'] ) ) {
-            $staged_data['post_title'] = $post->post_title;
-        }
-
-        if ( $request->has_param( 'content' ) ) {
-            $staged_data['post_content'] = $request->get_param( 'content' );
-        } elseif ( ! isset( $staged_data['post_content'] ) ) {
-            $staged_data['post_content'] = $post->post_content;
-        }
-
-        $staged_data['submitted_by']     = get_current_user_id();
-        $staged_data['submitted_at']     = current_time( 'mysql' );
-        $staged_data['approval_status']  = 'pending';
-        $staged_data['revision_cnt']     = (int) ( $staged_data['revision_cnt'] ?? 0 ) + 1;
-        unset( $staged_data['review_feedback'] );
-
-        if ( 'publish' !== $post->post_status && 'pending' !== $post->post_status ) {
-            $updated = wp_update_post( [ 'ID' => $post_id, 'post_status' => 'pending' ], true );
-            if ( is_wp_error( $updated ) ) {
-                return $updated;
-            }
-        }
-
-        update_post_meta( $post_id, '_as_pending_approval_data', wp_slash( $staged_data ) );
-
-        return rest_ensure_response(
-            [
-                'id'     => $post_id,
-                'status' => 'pending',
-            ]
-        );
-    }
-
     public function decide( \WP_REST_Request $request ) {
-        $post_id    = (int) $request['post_id'];
+        $post_id    = (int) $request->get_param( 'post_id' );
         $staged_data = get_post_meta( $post_id, '_as_pending_approval_data', true );
 
         if ( ! is_array( $staged_data ) || ( $staged_data['approval_status'] ?? 'pending' ) !== 'pending' ) {
@@ -232,5 +229,15 @@ class StagingRestController {
                 'status'   => 'approve' === $decision ? 'published' : ( 'reject' === $decision ? 'rejected' : 'changes_requested' ),
             ]
         );
+    }
+
+    private function can_publish_post( \WP_Post $post ): bool {
+        $post_type = get_post_type_object( $post->post_type );
+        return $post_type
+            && current_user_can( 'edit_post', $post->ID )
+            && (
+                current_user_can( $post_type->cap->publish_posts )
+                || current_user_can( 'approve_content_merge' )
+            );
     }
 }

@@ -1,47 +1,26 @@
 # WordPress Core CMS Plugin
 
-## 🧞 Commands
+The plugin remains responsible for WordPress content types, editor integrations, REST/GraphQL APIs, and staged content plus approval-state storage. Admin Portal is the only supported review UI for content approvals and owns the development change-request workflow.
 
-All commands are run where the `package.js` files are. Must run commands in a docker container.
+## Admin Portal integration
 
-There are two methods to run this project:
+Set `WORDPRESS_PORTAL_SHARED_SECRET` in the WordPress container and in the Admin Portal environment to the same random value of at least 32 characters. Keep it secret and use HTTPS outside local development. The plugin accepts an Application Password-authenticated request to:
 
-### Method 1: Run Docker in Powershell
+- `GET /wp-json/anotherstep/v1/portal/identity` returns the authenticated WordPress user's ID, email, display name, roles, and the content capabilities used by the Portal.
 
-```
-docker run --rm -v "${PWD}:/app" -w /app node:20-alpine npm run build
-```
+Portal service requests use signed `X-AS-Portal-*` headers. The signature covers the acting WordPress user ID, timestamp, nonce, HTTP method, REST route, and raw request body. WordPress validates the signature, sets the current user to that actor, and checks their current capabilities before returning staged content or making a decision.
 
-```
-docker run --rm -v "${PWD}:/app" -w /app node:20-alpine npm start
-```
+## WordPress content editing and Portal approval
 
-### Method 2: Run Docker Compose and Run in Docker Container
+Edit and save content in WordPress. Supported types are posts, pages, Services, Values, and Promos. Edits to published content remain staged while the live version stays unchanged. New drafts are staged on their first save. Native WordPress edit locks remain active; the plugin no longer clears them or lets reviewers bypass them.
 
-Start the containers.
+The WordPress approval metabox, dashboard widget, and direct merge action are not active. The WordPress editor cannot directly publish supported content types. The Portal is the only supported place to review the staged diff and approve, reject, or request changes. Approval checks that the acting user can edit and publish that post type (or has `approve_content_merge`) and prevents self-approval.
 
-```
-docker compose up -d
-```
+- `GET /wp-json/anotherstep/v1/staging/pending` returns staged submissions the acting user is permitted to publish, excluding that user's own submissions.
+- `POST /wp-json/anotherstep/v1/staging/{post_id}/decision` accepts `{"decision":"approve"}`, `{"decision":"reject","note":"..."}`, or `{"decision":"request_changes","note":"..."}`. Requesting changes requires a note. Approval merges the staged version and publishes it; rejection discards the staged version.
 
-Exec into the container just started. The name builder comes from the `docker-compose` file
+The former `/staging/{post_id}/submit` endpoint is removed. Saving from the WordPress editor stages the content automatically; the Portal no longer accepts content text for submission.
 
-```
-docker compose exec builder sh
-```
+## Development workflow retirement
 
-Once in the container, and have changes to the blocks directory, from /app/blocks which is the working directory.
-
-```
-npm run build
-```
-
-## Astro content approval API
-
-The Astro Admin Portal can use the authenticated WordPress REST API to review staged content without opening Gutenberg. Approval routes require a WordPress user with the `approve_content_merge` capability; submitters must have permission to edit the post.
-
-- `GET /wp-json/anotherstep/v1/staging/pending` returns pending submissions with the staged title, author, submission time, and the previous/submitted title and content in `diff`.
-- `POST /wp-json/anotherstep/v1/staging/{post_id}/submit` submits a staged version. Optional `title` and `content` fields replace the staged values; omitted fields use the existing staged version or the current post content. Unpublished posts become WordPress `pending`; already-published posts stay live while their staged version awaits approval.
-- `POST /wp-json/anotherstep/v1/staging/{post_id}/decision` accepts `{"decision":"approve"}`, `{"decision":"reject","note":"..."}`, or `{"decision":"request_changes","note":"..."}`. Requesting changes requires a note and keeps the staged version for the author. Rejecting discards the staged version and records the decision. Approval publishes the staged version with `wp_update_post`; submitters cannot approve their own submissions.
-
-For post REST responses, users who can edit the post also receive an `approval` object containing the workflow `status` and any `review_feedback`.
+The WordPress dev-task approval gate, metaboxes, dashboard widget, and deployment webhook are no longer initialized. Existing `dev_task` posts remain registered as a hidden archive and are not deleted. New development change requests and their four-stage approvals belong in Admin Portal.

@@ -40,6 +40,10 @@ class MergeHandler {
             return new \WP_Error( 'as_self_approval_not_allowed', 'A submission must be approved by someone other than its author.', [ 'status' => 403 ] );
         }
 
+        if ( ! defined( 'AS_DOING_MERGE' ) ) {
+            define( 'AS_DOING_MERGE', true );
+        }
+
         $updated = wp_update_post(
             [
                 'ID'           => $post_id,

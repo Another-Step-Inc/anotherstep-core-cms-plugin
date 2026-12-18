@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Another Step Core CMS
- * Description: The core infrastructure for a headless Astro integration. This plugin registers essential Custom Post Types (Services, Promos), extends the WP-REST API with custom artist metadata, and implements a high-level content approval system for leadership roles. It also enforces a streamlined, role-based dashboard UI and handles automated Gutenberg block registration.
+ * Description: Core WordPress infrastructure for a headless Astro integration. Registers essential Custom Post Types, extends REST and GraphQL APIs, stages content for Admin Portal review, and handles automated Gutenberg block registration.
  * Version: 1.0
  * Author: IT Department
  */
@@ -41,17 +41,9 @@ use AnotherStep\Api\IncidentFormHandler;
 
 // Track 1: Content Staging Subsystem
 use AnotherStep\Staging\StagingInterceptor;
-use AnotherStep\Staging\StagingMetaBox;
-use AnotherStep\Staging\StagingWidget;
 use AnotherStep\Staging\MergeHandler;
 use AnotherStep\Staging\StagingRestController;
-
-// Track 2: Dev Sequential Pipeline Subsystem
 use AnotherStep\DevWorkflow\DevTaskPostType;
-use AnotherStep\DevWorkflow\DevTaskMetaBox;
-use AnotherStep\DevWorkflow\SequentialGateMetaBox;
-use AnotherStep\DevWorkflow\PipelineHandler;
-use AnotherStep\DevWorkflow\DevTaskWidget;
 
 // Blocks
 use AnotherStep\Blocks\BlockRegistrar;
@@ -78,11 +70,10 @@ add_action( 'plugins_loaded', function() {
     // 1. Post Types & Custom Fields
     ( new ServicePostType() )->init();
     ( new ValuesPostType() )->init();
-    ( new DevTaskPostType() )->init(); // CPT: dev_task
+    ( new DevTaskPostType() )->init(); // Retain legacy records without the former WP workflow UI.
 
     ( new ServiceMetaBox() )->init();
     ( new ValuesMetaBox() )->init();
-    ( new DevTaskMetaBox() )->init(); // Scope, PR, Preview URL, Rollback fields
 
     // 2. API Extensions 
     ( new RestRegistrations() )->init();
@@ -93,22 +84,14 @@ add_action( 'plugins_loaded', function() {
 
     // 3. Track 1: Content Staging Engine
     ( new StagingInterceptor() )->init();
-    ( new StagingMetaBox() )->init();
-    ( new StagingWidget() )->init();
     $merge_handler = new MergeHandler();
-    $merge_handler->init();
     ( new StagingRestController( $merge_handler ) )->init();
 
-    // 4. Track 2: Dev Pipeline Engine
-    ( new SequentialGateMetaBox() )->init(); // 4-Stage Approval Sidebar
-    ( new PipelineHandler() )->init(); // Handles gating logic & deployment webhooks
-    ( new DevTaskWidget() )->init(); //Pipeline status dashboard widget
-
-    // 5. System UI & Block Integrations
+    // 4. System UI & Block Integrations
     ( new BlockRegistrar() )->init();
     ( new AdminUI() )->init();
     ( new FooterSettings() )->init();
 
-    // 6. Shop & E-commerce Subsystem
+    // 5. Shop & E-commerce Subsystem
     ( new ShopAdminUI() )->init();
 });
